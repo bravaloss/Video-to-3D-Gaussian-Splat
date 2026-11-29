@@ -145,6 +145,46 @@ let sortBusy = false;
 let lastSortDir = null;
 let lastSortMs = 0;
 
+// ------------------------------------------------------------------ URL options
+//   url=…       scene to load (.ply / .splat / .csplat)
+//   up=-z       world up axis: -y | y | z | -z
+//   cam=…       start view: targetX,targetY,targetZ,radius,yaw,pitch  (press C to copy the current one)
+//   embed=1     minimal UI for iframes; the wheel scrolls the page until the visitor clicks in
+//   spin=1      slow orbit until the visitor interacts
+const params = new URLSearchParams(location.search);
+const embed = params.get('embed') === '1';
+let spinning = params.get('spin') === '1';
+let engaged = !embed;
+const startCam = parseCam(params.get('cam'));
+if (embed) document.body.classList.add('embed');
+setUp(params.get('up'));
+
+function setUp(value) {
+  if (!value) return;
+  let name = value.trim().toUpperCase(); // "+z" arrives as " z" in a query string
+  if (!/^[+-]/.test(name)) name = '+' + name;
+  const i = UP_OPTIONS.findIndex((o) => o.name === name);
+  if (i >= 0) camera.upIndex = i;
+}
+
+function parseCam(value) {
+  if (!value) return null;
+  const n = value.split(',').map(Number);
+  return n.length === 6 && n.every(Number.isFinite) ? n : null;
+}
+
+function viewString() {
+  const r = (x) => +x.toFixed(4);
+  const up = UP_OPTIONS[camera.upIndex].name.replace('+', '').toLowerCase();
+  return `up=${up}&cam=${[...camera.target, camera.radius, camera.yaw, camera.pitch].map(r).join(',')}`;
+}
+
+function interact() {
+  engaged = true;
+  spinning = false;
+  document.body.classList.add('interacted');
+}
+
 worker.onmessage = (e) => {
   const m = e.data;
   if (m.type === 'loaded') {
@@ -154,7 +194,13 @@ worker.onmessage = (e) => {
     vertexCount = 0;
     sortBusy = false;
     lastSortDir = null;
-    camera.frame(m.center, m.radius);
+    if (startCam) {
+      camera.target = startCam.slice(0, 3);
+      [camera.radius, camera.yaw, camera.pitch] = startCam.slice(3);
+    } else {
+      camera.frame(m.center, m.radius);
+    }
+    document.body.classList.add('loaded');
     setStatus(`${m.count.toLocaleString()} splats · processed in ${(m.ms / 1000).toFixed(1)}s`);
   } else if (m.type === 'sorted') {
     gl.bindBuffer(gl.ARRAY_BUFFER, indexBuffer);
@@ -223,15 +269,21 @@ window.addEventListener('drop', (e) => {
   if (f) loadFile(f);
 });
 
-const params = new URLSearchParams(location.search);
 if (params.get('url')) loadUrl(params.get('url'));
 
 // ------------------------------------------------------------------ input
 const keys = new Set();
 window.addEventListener('keydown', (e) => {
-  if (e.target instanceof HTMLInputElement) return;
+  if (e.target instanceof HTMLInputElement || e.metaKey || e.ctrlKey) return;
   keys.add(e.code);
+  interact();
   if (e.code === 'KeyU') camera.cycleUp();
+  if (e.code === 'KeyC') {
+    const view = viewString();
+    navigator.clipboard?.writeText(view).catch(() => {});
+    console.log(view);
+    setStatus(`View copied: ${view}`);
+  }
 });
 window.addEventListener('keyup', (e) => keys.delete(e.code));
 window.addEventListener('blur', () => keys.clear());
@@ -241,6 +293,7 @@ let pinchDist = 0;
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 canvas.addEventListener('pointerdown', (e) => {
   canvas.setPointerCapture(e.pointerId);
+  interact();
   pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, button: e.button, shift: e.shiftKey });
   if (pointers.size === 2) {
     const [a, b] = [...pointers.values()];
@@ -267,7 +320,12 @@ canvas.addEventListener('pointermove', (e) => {
 const endPointer = (e) => pointers.delete(e.pointerId);
 canvas.addEventListener('pointerup', endPointer);
 canvas.addEventListener('pointercancel', endPointer);
-canvas.addEventListener('wheel', (e) => { e.preventDefault(); camera.zoom(e.deltaY); }, { passive: false });
+canvas.addEventListener('wheel', (e) => {
+  if (!engaged) return; // let an embedded page keep scrolling
+  e.preventDefault();
+  spinning = false;
+  camera.zoom(e.deltaY);
+}, { passive: false });
 
 // ------------------------------------------------------------------ render loop
 function projectionMatrix(fx, fy, width, height) {
@@ -297,6 +355,7 @@ function frame(now) {
 
   resize();
   camera.move(keys, dt);
+  if (spinning && splatCount) camera.yaw += dt * 0.15;
   gl.viewport(0, 0, canvas.width, canvas.height);
   gl.clearColor(0, 0, 0, 0);
   gl.clear(gl.COLOR_BUFFER_BIT);

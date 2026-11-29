@@ -1,0 +1,8 @@
+node_modules/
+dist/
+data/
+*.ply
+*.splat
+*.tgz
+.DS_Store
+README.md

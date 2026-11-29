@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Splat Viewer</title>
+  </head>
+  <body>
+    <canvas id="canvas"></canvas>
+    <div id="panel">
+      <h1>Splat Viewer</h1>
+      <div class="buttons">
+        <button id="load-sample">Load sample</button>
+        <button id="open-file">Open .ply / .splat</button>
+        <input id="file" type="file" accept=".ply,.splat" hidden />
+      </div>
+      <p id="status">Drop a .ply or .splat file anywhere, or load the sample.</p>
+      <p id="stats"></p>
+      <details>
+        <summary>Controls</summary>
+        <ul>
+          <li><b>Drag</b> orbit</li>
+          <li><b>Right-drag / Shift-drag</b> pan</li>
+          <li><b>Scroll / pinch</b> zoom</li>
+          <li><b>WASD</b> move, <b>Q/E</b> down/up</li>
+          <li><b>U</b> cycle world-up axis (if the scene is sideways)</li>
+        </ul>
+      </details>
+    </div>
+    <div id="drop-hint">Drop to load</div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

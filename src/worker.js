@@ -1,6 +1,15 @@
 // Off-main-thread work: PLY conversion, packing splats into a GPU texture, and
 // per-view depth sorting (16-bit counting sort, O(n)).
 import { isPly, parsePly, ROW_BYTES } from './ply.js';
+import { isCsplat, isGzip, decodeCsplat, gunzip } from './csplat.js';
+
+// Any supported file -> 32-byte rows. Format is detected from content, not extension.
+async function toRows(buffer) {
+  if (isGzip(buffer)) buffer = await gunzip(buffer);
+  if (isCsplat(buffer)) return decodeCsplat(buffer);
+  if (isPly(buffer)) return parsePly(buffer);
+  return buffer; // raw .splat
+}
 
 let f32 = null; // splat buffer viewed as float32 (8 floats per splat)
 let count = 0;
@@ -121,12 +130,12 @@ function sort(view) {
   return depthIndex;
 }
 
-self.onmessage = (e) => {
+self.onmessage = async (e) => {
   const msg = e.data;
   try {
     if (msg.type === 'load') {
       const t0 = performance.now();
-      const buf = isPly(msg.buffer) ? parsePly(msg.buffer) : msg.buffer;
+      const buf = await toRows(msg.buffer);
       count = Math.floor(buf.byteLength / ROW_BYTES);
       if (!count) throw new Error('file contains no splats');
       f32 = new Float32Array(buf, 0, count * 8);

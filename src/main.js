@@ -137,6 +137,7 @@ for (const p of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri
 
 // ------------------------------------------------------------------ state
 const camera = new OrbitCamera();
+window.viewer = { camera }; // handy from the devtools console
 const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
 let splatCount = 0;   // splats in the loaded scene
 let vertexCount = 0;  // splats in the current sorted index buffer

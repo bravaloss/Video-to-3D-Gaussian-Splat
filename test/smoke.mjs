@@ -44,7 +44,7 @@ console.log(`parsePly: ${N} splats in ${(performance.now() - t0).toFixed(1)} ms 
 const messages = [];
 globalThis.self = { postMessage: (m) => messages.push(m) };
 await import('../src/worker.js');
-self.onmessage({ data: { type: 'load', buffer: file.buffer.slice(0) } });
+await self.onmessage({ data: { type: 'load', buffer: file.buffer.slice(0) } });
 const loaded = messages.shift();
 assert.equal(loaded.type, 'loaded', loaded.message);
 assert.equal(loaded.count, N);
@@ -56,13 +56,13 @@ console.log(`texture ${loaded.texwidth}x${loaded.texheight}, center ${loaded.cen
 
 // Camera looking down +z: front-to-back order should follow increasing z (= index).
 const lookZ = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
-self.onmessage({ data: { type: 'sort', view: lookZ } });
+await self.onmessage({ data: { type: 'sort', view: lookZ } });
 let order = messages.shift().depthIndex;
 assert.equal(order.length, N);
 for (let k = 1; k < N; k++) assert.ok(order[k] > order[k - 1], 'ascending depth');
 // Looking down -z: reversed.
 const lookNegZ = new Float32Array([-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1]);
-self.onmessage({ data: { type: 'sort', view: lookNegZ } });
+await self.onmessage({ data: { type: 'sort', view: lookNegZ } });
 order = messages.shift().depthIndex;
 for (let k = 1; k < N; k++) assert.ok(order[k] < order[k - 1], 'descending depth');
 assert.equal(new Set(order).size, N, 'permutation');
@@ -78,4 +78,49 @@ const tgt = [1, 2, 3];
 const zc = v[2] * tgt[0] + v[6] * tgt[1] + v[10] * tgt[2] + v[14];
 const xc = v[0] * tgt[0] + v[4] * tgt[1] + v[8] * tgt[2] + v[12];
 assert.ok(Math.abs(zc - 4) < 1e-4 && Math.abs(xc) < 1e-4, 'target is straight ahead at distance radius');
-console.log('camera ✓\nall good');
+console.log('camera ✓');
+
+// ---- .csplat: filters + quantization round trip
+const { encodeCsplat, decodeCsplat, gunzip, isGzip } = await import('../src/csplat.js');
+const { gzipSync } = await import('node:zlib');
+const M = 20000;
+const src = new ArrayBuffer(M * 32);
+const sf = new Float32Array(src), su = new Uint8Array(src);
+for (let i = 0; i < M; i++) {
+  sf[8 * i] = Math.random() * 2 - 1; sf[8 * i + 1] = Math.random() * 2 - 1; sf[8 * i + 2] = Math.random() * 2 - 1;
+  sf[8 * i + 3] = 0.001 + Math.random() * 0.05; sf[8 * i + 4] = 0.002; sf[8 * i + 5] = 0.01;
+  su.set([i & 255, (i >> 8) & 255, 200, 128 + (i % 100)], 32 * i + 24); // r,g encode i exactly
+  su.set([255, 128, 128, 128], 32 * i + 28);
+}
+// planted junk: 10 transparent, 10 far away, 10 huge
+for (let i = 0; i < 10; i++) su[32 * i + 27] = 1;
+for (let i = 10; i < 20; i++) sf[8 * i] = 500;
+for (let i = 20; i < 30; i++) sf[8 * i + 3] = 50;
+
+const { bytes, stats } = encodeCsplat(src);
+assert.deepEqual([stats.opacity, stats.far, stats.huge, stats.output], [10, 10, 10, M - 30]);
+const gz = gzipSync(bytes);
+assert.ok(isGzip(gz.buffer.slice(gz.byteOffset, gz.byteOffset + gz.length)));
+const decoded = decodeCsplat(await gunzip(gz));
+assert.equal(decoded.byteLength, (M - 30) * 32);
+
+// Match decoded splats back to originals via the index stored in r,g.
+const df = new Float32Array(decoded), du = new Uint8Array(decoded);
+let maxPosErr = 0, maxScaleErr = 0;
+const seen = new Set();
+for (let j = 0; j < M - 30; j++) {
+  const i = du[32 * j + 24] | (du[32 * j + 25] << 8);
+  assert.ok(i >= 30 && !seen.has(i), `bad/duplicate splat ${i}`);
+  seen.add(i);
+  assert.deepEqual([...du.subarray(32 * j + 24, 32 * j + 32)], [...su.subarray(32 * i + 24, 32 * i + 32)], 'color/rotation exact');
+  for (let a = 0; a < 3; a++) {
+    maxPosErr = Math.max(maxPosErr, Math.abs(df[8 * j + a] - sf[8 * i + a]));
+    maxScaleErr = Math.max(maxScaleErr, Math.abs(df[8 * j + 3 + a] / sf[8 * i + 3 + a] - 1));
+  }
+}
+assert.ok(maxPosErr < 1e-3, `position error ${maxPosErr}`);
+assert.ok(maxScaleErr < 0.02, `scale error ${maxScaleErr}`);
+const capped = encodeCsplat(src, { maxSplats: 1000 });
+assert.equal(capped.stats.output, 1000);
+console.log(`csplat ✓  (${(gz.length / (M - 30)).toFixed(1)} B/splat, max pos err ${maxPosErr.toExponential(1)}, max scale err ${(maxScaleErr * 100).toFixed(2)}%)`);
+console.log('all good');

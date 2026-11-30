@@ -79,6 +79,29 @@ const zc = v[2] * tgt[0] + v[6] * tgt[1] + v[10] * tgt[2] + v[14];
 const xc = v[0] * tgt[0] + v[4] * tgt[1] + v[8] * tgt[2] + v[12];
 assert.ok(Math.abs(zc - 4) < 1e-4 && Math.abs(xc) < 1e-4, 'target is straight ahead at distance radius');
 console.log('camera ✓');
+// tilt: roll levels the horizon without moving the camera; lean keeps the view identical
+{
+  const c2 = new OrbitCamera();
+  c2.frame([1, 2, 3], 4); c2.orbit(80, -30);
+  const before = c2.axes();
+  c2.tilt('roll', 0.2);
+  const after = c2.axes();
+  const d = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
+  assert.ok(d(before.eye, after.eye) < 1e-6, 'roll keeps the eye in place');
+  assert.ok(d(before.f, after.f) < 1e-6, 'roll keeps the view direction');
+  const ang = Math.acos(Math.min(1, before.r[0] * after.r[0] + before.r[1] * after.r[1] + before.r[2] * after.r[2]));
+  assert.ok(Math.abs(ang - 0.2) < 1e-3, `roll turns the horizon by the angle (${ang})`);
+  const b2 = c2.axes();
+  c2.tilt('lean', 0.15);
+  const a2 = c2.axes();
+  assert.ok(d(b2.eye, a2.eye) < 1e-6 && d(b2.r, a2.r) < 1e-6, 'lean keeps the current view');
+  const c3 = new OrbitCamera();
+  c3.setCustomUp([0.1, 0.05, 0.99]);
+  assert.equal(c3.upIndex, 2, 'custom up snaps its basis to +Z');
+  c3.cycleUp();
+  assert.equal(c3.customUp, null, 'U clears the fine tilt');
+}
+console.log('camera tilt ✓');
 
 // ---- .csplat: filters + quantization round trip
 const { encodeCsplat, decodeCsplat, gunzip, isGzip } = await import('../src/csplat.js');

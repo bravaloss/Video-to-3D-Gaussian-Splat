@@ -23,10 +23,37 @@ export class OrbitCamera {
     this.yaw = 0;
     this.pitch = 0.3;
     this.upIndex = 0;
+    this.customUp = null; // fine-tuned up vector (set by tilt / up=x,y,z), overrides upIndex
     this.fovY = (60 * Math.PI) / 180;
   }
 
-  get up() { return UP_OPTIONS[this.upIndex].v; }
+  get up() { return this.customUp || UP_OPTIONS[this.upIndex].v; }
+
+  setCustomUp(v) {
+    const n = normalize(v);
+    if (!Number.isFinite(n[0] + n[1] + n[2])) return;
+    this.customUp = n;
+    // Snap the orbit's reference to the nearest axis so the basis stays stable.
+    let best = 0;
+    UP_OPTIONS.forEach((o, i) => { if (dot(o.v, n) > dot(UP_OPTIONS[best].v, n)) best = i; });
+    this.upIndex = best;
+  }
+
+  // Rotate the world-up vector by `angle` radians without moving the camera:
+  //   'roll' turns it around the view direction (levels a tilted horizon),
+  //   'lean' turns it around the camera's right axis (stops a wobbly orbit).
+  tilt(kind, angle) {
+    const { eye, f, r } = this.axes();
+    const k = kind === 'roll' ? f : r;
+    const u = this.up;
+    const c = Math.cos(angle), s = Math.sin(angle);
+    this.customUp = normalize(add(add(scale(u, c), scale(cross(k, u), s)), scale(k, dot(k, u) * (1 - c))));
+    // Re-express the eye direction in the new basis so the view doesn't jump.
+    const dir = normalize(sub(eye, this.target));
+    const { u: nu, a, b } = this.#planeBasis();
+    this.pitch = Math.asin(Math.max(-1, Math.min(1, dot(dir, nu))));
+    this.yaw = Math.atan2(dot(dir, b), dot(dir, a));
+  }
 
   frame(center, radius) {
     this.target = [...center];
@@ -35,12 +62,17 @@ export class OrbitCamera {
     this.pitch = 0.3;
   }
 
-  cycleUp() { this.upIndex = (this.upIndex + 1) % UP_OPTIONS.length; }
+  cycleUp() {
+    this.upIndex = (this.upIndex + 1) % UP_OPTIONS.length;
+    this.customUp = null;
+  }
 
-  // Two unit vectors spanning the plane perpendicular to up.
+  // Two unit vectors spanning the plane perpendicular to up. The reference axis
+  // comes from the snapped axis, not the tilted vector, so it never flips mid-tilt.
   #planeBasis() {
     const u = this.up;
-    const ref = Math.abs(u[1]) > 0.5 ? [0, 0, 1] : [0, 1, 0];
+    const base = UP_OPTIONS[this.upIndex].v;
+    const ref = Math.abs(base[1]) > 0.5 ? [0, 0, 1] : [0, 1, 0];
     const a = normalize(cross(ref, u));
     const b = cross(u, a);
     return { u, a, b };

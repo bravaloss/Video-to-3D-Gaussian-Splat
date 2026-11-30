@@ -161,6 +161,8 @@ setUp(params.get('up'));
 
 function setUp(value) {
   if (!value) return;
+  const vec = value.split(',').map(Number);
+  if (vec.length === 3 && vec.every(Number.isFinite)) { camera.setCustomUp(vec); return; } // up=x,y,z
   let name = value.trim().toUpperCase(); // "+z" arrives as " z" in a query string
   if (!/^[+-]/.test(name)) name = '+' + name;
   const i = UP_OPTIONS.findIndex((o) => o.name === name);
@@ -175,7 +177,9 @@ function parseCam(value) {
 
 function viewString() {
   const r = (x) => +x.toFixed(4);
-  const up = UP_OPTIONS[camera.upIndex].name.replace('+', '').toLowerCase();
+  const up = camera.customUp
+    ? camera.customUp.map(r).join(',')
+    : UP_OPTIONS[camera.upIndex].name.replace('+', '').toLowerCase();
   return `up=${up}&cam=${[...camera.target, camera.radius, camera.yaw, camera.pitch].map(r).join(',')}`;
 }
 
@@ -278,6 +282,12 @@ window.addEventListener('keydown', (e) => {
   keys.add(e.code);
   interact();
   if (e.code === 'KeyU') camera.cycleUp();
+  // Fine tilt, 0.5° per press (hold to keep going): Z/X roll the horizon, R/F lean.
+  const TILT = (0.5 * Math.PI) / 180;
+  if (e.code === 'KeyZ') camera.tilt('roll', -TILT);
+  if (e.code === 'KeyX') camera.tilt('roll', TILT);
+  if (e.code === 'KeyR') camera.tilt('lean', TILT);
+  if (e.code === 'KeyF') camera.tilt('lean', -TILT);
   if (e.code === 'KeyC') {
     const view = viewString();
     navigator.clipboard?.writeText(view).catch(() => {});
